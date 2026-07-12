@@ -1,0 +1,138 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: hotel-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-ppassword"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: hotel-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  zipkin:
+    image: openzipkin/zipkin:latest
+    container_name: hotel-zipkin
+    ports:
+      - "9411:9411"
+
+  serviceregistry:
+    build: ./ServiceRegistry
+    container_name: hotel-serviceregistry
+    ports:
+      - "8761:8761"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8761/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  configserver:
+    build: ./ConfigServer
+    container_name: hotel-configserver
+    environment:
+      SPRING_PROFILES_ACTIVE: native,docker
+    ports:
+      - "8888:8888"
+    depends_on:
+      serviceregistry:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8888/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  hotel:
+    build: ./Hotel
+    container_name: hotel-hotel
+    environment:
+      SPRING_PROFILES_ACTIVE: local,docker
+    ports:
+      - "8001:8001"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+
+  user:
+    build: ./User
+    container_name: hotel-user
+    environment:
+      SPRING_PROFILES_ACTIVE: local,docker
+    ports:
+      - "8002:8002"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+
+  rating:
+    build: ./Rating
+    container_name: hotel-rating
+    environment:
+      SPRING_PROFILES_ACTIVE: local,docker
+    ports:
+      - "8003:8003"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+
+  aggregator:
+    build: ./Aggregator
+    container_name: hotel-aggregator
+    environment:
+      SPRING_PROFILES_ACTIVE: local,docker
+    ports:
+      - "8004:8004"
+    depends_on:
+      redis:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+      hotel:
+        condition: service_started
+      user:
+        condition: service_started
+      rating:
+        condition: service_started
+
+  apigateway:
+    build: ./ApiGateway
+    container_name: hotel-apigateway
+    environment:
+      SPRING_PROFILES_ACTIVE: local,docker
+    ports:
+      - "8080:8080"
+    depends_on:
+      configserver:
+        condition: service_healthy
+      aggregator:
+        condition: service_started
+
+volumes:
+  mysql_data:
