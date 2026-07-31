@@ -1,0 +1,5 @@
+-  Feign is a declarative HTTP client — you define an interface, and Spring generates the actual HTTP call
+   implementation. No manual HttpClient or RestTemplate code.
+
+-  name = "HOTEL" — Feign asks Eureka what's the IP/port of the service named HOTEL and routes there.
+   The interface methods mirror the Hotel service's controller endpoints exactly.

@@ -1,0 +1,160 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: hotel-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: Raunaksingh@1000
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-ppassword"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: hotel-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  zipkin:
+    image: openzipkin/zipkin:latest
+    container_name: hotel-zipkin
+    ports:
+      - "9411:9411"
+
+  serviceregistry:
+    build: ./ServiceRegistry
+    container_name: hotel-serviceregistry
+    ports:
+      - "8761:8761"
+    environment:
+      - MANAGEMENT_ZIPKIN_TRACING_ENDPOINT=http://hotel-zipkin:9411/api/v2/spans
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8761/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  configserver:
+    build: ./ConfigServer
+    container_name: hotel-configserver
+    ports:
+      - "8888:8888"
+    environment:
+      - SPRING_PROFILES_ACTIVE=native,docker
+      - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://hotel-serviceregistry:8761/eureka
+      - MANAGEMENT_ZIPKIN_TRACING_ENDPOINT=http://hotel-zipkin:9411/api/v2/spans
+    depends_on:
+      serviceregistry:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8888/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+#  hotel:
+#    build: ./Hotel
+#    container_name: hotel-hotel
+#    ports:
+#      - "8001:8001"
+#    environment:
+#      - SPRING_PROFILES_ACTIVE=local,docker
+#      - SPRING_DATASOURCE_URL=jdbc:mysql://hotel-mysql:3306/hotel_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+#      - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://hotel-serviceregistry:8761/eureka
+#      - MANAGEMENT_ZIPKIN_TRACING_ENDPOINT=http://hotel-zipkin:9411/api/v2/spans
+#    depends_on:
+#      mysql:
+#        condition: service_healthy
+#      configserver:
+#        condition: service_healthy
+#
+#  user:
+#    build: ./User
+#    container_name: hotel-user
+#    ports:
+#      - "8002:8002"
+#    environment:
+#      - SPRING_PROFILES_ACTIVE=local,docker
+#      - SPRING_DATASOURCE_URL=jdbc:mysql://hotel-mysql:3306/user_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+#      - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://hotel-serviceregistry:8761/eureka
+#      - MANAGEMENT_ZIPKIN_TRACING_ENDPOINT=http://hotel-zipkin:9411/api/v2/spans
+#      # ---> ADD YOUR AWS CREDENTIALS HERE <---
+#      - AWS_ACCESS_KEY_ID=${MY_AWS_ACCESS_KEY}
+#      - AWS_SECRET_ACCESS_KEY=${MY_AWS_SECRET_KEY}
+#      - AWS_REGION=ap-south-1
+#    depends_on:
+#      mysql:
+#        condition: service_healthy
+#      configserver:
+#        condition: service_healthy
+#
+#  rating:
+#    build: ./Rating
+#    container_name: hotel-rating
+#    ports:
+#      - "8003:8003"
+#    environment:
+#      - SPRING_PROFILES_ACTIVE=local,docker
+#      - SPRING_DATASOURCE_URL=jdbc:mysql://hotel-mysql:3306/rating_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
+#      - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://hotel-serviceregistry:8761/eureka
+#      - MANAGEMENT_ZIPKIN_TRACING_ENDPOINT=http://hotel-zipkin:9411/api/v2/spans
+#    depends_on:
+#      mysql:
+#        condition: service_healthy
+#      configserver:
+#        condition: service_healthy
+#
+#  aggregator:
+#    build: ./Aggregator
+#    container_name: hotel-aggregator
+#    ports:
+#      - "8004:8004"
+#    environment:
+#      - SPRING_PROFILES_ACTIVE=local,docker
+#      - SPRING_DATA_REDIS_HOST=hotel-redis
+#      - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://hotel-serviceregistry:8761/eureka
+#      - MANAGEMENT_ZIPKIN_TRACING_ENDPOINT=http://hotel-zipkin:9411/api/v2/spans
+#    depends_on:
+#      redis:
+#        condition: service_healthy
+#      configserver:
+#        condition: service_healthy
+#      hotel:
+#        condition: service_started
+#      user:
+#        condition: service_started
+#      rating:
+#        condition: service_started
+#
+#  apigateway:
+#    build: ./ApiGateway
+#    container_name: hotel-apigateway
+#    ports:
+#      - "8080:8080"
+#    environment:
+#      - SPRING_PROFILES_ACTIVE=local,docker
+#      - EUREKA_CLIENT_SERVICE-URL_DEFAULTZONE=http://hotel-serviceregistry:8761/eureka
+#      - MANAGEMENT_ZIPKIN_TRACING_ENDPOINT=http://hotel-zipkin:9411/api/v2/spans
+#    depends_on:
+#      configserver:
+#        condition: service_healthy
+#      aggregator:
+#        condition: service_started
+#
+volumes:
+  mysql_data:
