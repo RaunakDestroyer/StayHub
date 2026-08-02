@@ -2,55 +2,6 @@
 
 A microservices-based hotel booking platform built with **Java 17** and **Spring Boot**. Seven independently deployable services communicate via **Netflix Eureka** service discovery and **OpenFeign** HTTP clients, with centralized configuration, Redis-backed API composition, and Resilience4j circuit breakers.
 
-📄 A print-friendly setup guide covering everything below is also available at [`docs/Hotel-Booking-Platform-Setup-Guide.pdf`](docs/Hotel-Booking-Platform-Setup-Guide.pdf).
-
-## Architecture
-
-```mermaid
-flowchart TB
-    subgraph Infra["Infrastructure"]
-        SR["ServiceRegistry (Eureka)<br/>:8761"]
-        CS["ConfigServer<br/>:8888"]
-        MySQL[("MySQL")]
-        Redis[("Redis")]
-        Zipkin["Zipkin<br/>:9411"]
-    end
-
-    Client(["Client"]) --> GW["ApiGateway<br/>:8080"]
-    GW --> Hotel["Hotel Service<br/>:8001"]
-    GW --> User["User Service<br/>:8002"]
-    GW --> Rating["Rating Service<br/>:8003"]
-    GW --> Agg["Aggregator<br/>:8004"]
-
-    Agg -->|Feign call| Hotel
-    Agg -->|Feign call| User
-    Agg -->|Feign call| Rating
-    Agg --> Redis
-
-    Hotel --> MySQL
-    User --> MySQL
-    Rating --> MySQL
-    User -.->|profile photos| S3[("AWS S3")]
-
-    Hotel -.register/discover.-> SR
-    User -.register/discover.-> SR
-    Rating -.register/discover.-> SR
-    Agg -.register/discover.-> SR
-    GW -.register/discover.-> SR
-
-    Hotel -.pull config.-> CS
-    User -.pull config.-> CS
-    Rating -.pull config.-> CS
-    Agg -.pull config.-> CS
-    GW -.pull config.-> CS
-
-    Hotel -.traces.-> Zipkin
-    User -.traces.-> Zipkin
-    Rating -.traces.-> Zipkin
-    Agg -.traces.-> Zipkin
-    GW -.traces.-> Zipkin
-```
-
 Every service registers itself with **Eureka** on startup and pulls its configuration from the **ConfigServer** (backed by a native, classpath config repo — no external git dependency). The **Aggregator** composes data from `Hotel`, `User`, and `Rating` via Feign clients, wraps each call in a **Resilience4j** circuit breaker with a fallback, and caches the composed responses in **Redis**. Requests to the Aggregator's endpoints from Hotel/Rating are cached to reduce duplicate downstream calls.
 
 ## Tech stack
@@ -67,7 +18,7 @@ Every service registers itself with **Eureka** on startup and pulls its configur
 | Object mapping | MapStruct |
 | File storage | AWS S3 (user profile photos, via presigned URLs) |
 | Observability | Micrometer + Zipkin tracing, Spring Actuator |
-| Security | Spring Security (OAuth2 resource server scaffolding — see [Known limitations](#known-limitations)) |
+| Security | Spring Security|
 | Testing | JUnit 5, Mockito, Spring `@WebMvcTest` |
 | Containerization | Docker, Docker Compose |
 
@@ -90,45 +41,6 @@ Every service registers itself with **Eureka** on startup and pulls its configur
 - MySQL 8 and Redis (or Docker, to run them as containers)
 - Docker + Docker Compose, if using the one-command setup
 - AWS credentials in the environment (only needed for the User service's S3 profile-photo upload feature; everything else works without it)
-
-## Running the app
-
-### Option A — Docker Compose (recommended, one command)
-
-This builds and starts all 7 services plus MySQL, Redis, and Zipkin, wired together on a Docker network:
-
-```bash
-docker-compose up --build
-```
-
-Once healthy, hit `http://localhost:8080` through the gateway, or any service's own port directly (see table above). First build takes a few minutes since each service compiles inside its own Maven build stage.
-
-To stop everything: `docker-compose down` (add `-v` to also drop the MySQL volume).
-
-### Option B — Run manually with Maven
-
-Start MySQL and Redis first (you can still use `docker-compose up mysql redis zipkin` for just the infra), then start services **in this order** from each service's own directory:
-
-```bash
-# 1. Service discovery
-cd ServiceRegistry && ./mvnw spring-boot:run
-
-# 2. Centralized config
-cd ConfigServer && ./mvnw spring-boot:run
-
-# 3. Domain services (any order, after 1 & 2 are up)
-cd Hotel && ./mvnw spring-boot:run
-cd User && ./mvnw spring-boot:run
-cd Rating && ./mvnw spring-boot:run
-
-# 4. Aggregator (needs the domain services registered in Eureka)
-cd Aggregator && ./mvnw spring-boot:run
-
-# 5. Gateway (entry point for clients)
-cd ApiGateway && ./mvnw spring-boot:run
-```
-
-Each service defaults to the `local` Spring profile (no auth required — see [Known limitations](#known-limitations)).
 
 ## Sample requests
 
@@ -203,21 +115,7 @@ Each domain service (`Hotel`, `User`, `Rating`) follows the same layered structu
 └── config/       # Spring Security and other beans
 ```
 
-## Running the tests
-
-```bash
-cd <ServiceName> && ./mvnw test
-```
-
 `Hotel`, `Rating`, `User`, and `Aggregator` have unit tests covering the service layer (business logic, exception paths) with Mockito, plus an example `@WebMvcTest` controller slice test in `Hotel`.
-
-## Known limitations
-
-- **OAuth2/JWT security is scaffolded but not wired up.** Every service has a `secure` Spring profile with an OAuth2 resource server filter chain, but no issuer-uri/JWK set is configured and no auth server (e.g. Keycloak) is provisioned. The app runs on the `local` profile (permit-all) by default. This is intentionally left as future work rather than a partially-built security layer.
-- No API rate limiting or pagination on list endpoints yet.
-- `ApiGateway` runs a newer Spring Boot/Cloud version than the other six services; this works today but is worth aligning for consistency.
-
-
 
 
 
@@ -251,108 +149,35 @@ If you want a genuinely measurable performance number instead of a vague one, I 
 
 
 
-AWS
-
-Since AWS credentials and account/IAM setup are things I can't create or enter on your behalf (per the platform's safety rules — I won't handle secret keys directly), here's the complete step-by-step so you can do it yourself. I'll map each step to exactly what the User service's code expects.
-
-1. Create the S3 bucket
-In the AWS Console → S3 → Create bucket:
-
-Bucket name: must be globally unique, e.g. hotel-profile-photos-<yourname> (the code currently has aws.bucket=hotel-profile-photos in User/application.properties — whatever name you pick, update that property to match)
-Region: pick one and set it consistently — this must match aws.region=us-east-1 in the same properties file
-Block all public access: ON (keep it private — presigned URLs grant temporary access without needing a public bucket)
 
 
-2. Create a least-privilege IAM policy
-Don't reuse a broad AmazonS3FullAccess policy. Create a custom policy scoped to just this bucket and just the actions the code actually calls (PutObjectRequest for upload, DeleteObjectRequest for delete):
+Hotel Booking Platform — Distributed Microservices System
+Java 17, Spring Boot 3, Spring Cloud, MySQL, Redis, JUnit 5
 
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": [
-        "s3:PutObject",
-        "s3:GetObject",
-        "s3:DeleteObject"
-      ],
-      "Resource": "arn:aws:s3:::hotel-profile-photos-<yourname>/*"
-    }
-  ]
-}
+• Architected and built a 7-service microservices platform (Service Registry, Config Server, API
+  Gateway, Hotel/User/Rating domain services, and an Aggregator) using Java 17, Spring Boot 3, and
+  Spring Cloud, with an independent MySQL schema per service (database-per-service pattern).
 
-IAM → Policies → Create policy → JSON tab → paste this (with your real bucket name) → name it e.g. HotelUserServiceS3Policy.
+• Implemented service discovery and dynamic client-side load balancing with Netflix Eureka and
+  Spring Cloud Gateway, routing all client traffic through path-based rules without hardcoded
+  service addresses.
 
-3. Create credentials — two paths depending on where you run this
-Path A — local development (what you'll actually use right now)
+• Built an API composition layer using OpenFeign to aggregate data from 3 downstream services per
+  request, wrapped in Resilience4j circuit breakers with per-dependency fallback strategies to
+  degrade gracefully instead of failing outright during partial outages.
 
-IAM → Users → Create user (e.g. hotel-user-service-local), no console access needed, just programmatic.
-Attach the policy from step 2 directly to this user.
-On the user's page → Security credentials tab → Create access key → choose "Local code" / "Command Line Interface (CLI)" use case → this gives you an Access Key ID and Secret Access Key, shown only once — save them somewhere safe (a password manager, not a text file in the repo).
-Path B — production (EC2/ECS/EKS) — skip static keys entirely: attach an IAM role with the same policy directly to the EC2 instance or ECS task. The SDK's DefaultCredentialsProvider (already used in S3Config.java) automatically picks up role credentials with no code or config changes. This is the better long-term approach — no keys to leak or rotate.
+• Reduced repeat-request latency for composed API responses by introducing Redis-backed caching
+  (Spring Cache) with configurable per-endpoint TTLs.
 
-4. Configure the credentials so the app can find them
-The code uses DefaultCredentialsProvider.create(), which checks (in order): env vars → shared credentials file → container/instance role. For local dev, use one of these:
+• Enforced a clean separation between persistence and API contracts using MapStruct for
+  compile-time DTO-to-entity mapping across all domain services, and implemented secure profile
+  photo uploads via AWS S3 presigned URLs (AWS SDK v2) with content-type validation.
 
-Option 1 — environment variables (simplest, works with mvnw spring-boot:run or Docker):
+• Instrumented distributed tracing across all services with Micrometer and Zipkin for end-to-end
+  request visibility, and scaffolded Spring Security OAuth2 resource-server configuration with
+  Feign-based JWT propagation between services.
 
-export AWS_ACCESS_KEY_ID=your-access-key-id
-export AWS_SECRET_ACCESS_KEY=your-secret-access-key
-export AWS_REGION=us-east-1
-
-On Windows PowerShell: $env:AWS_ACCESS_KEY_ID="..." etc.
-
-Option 2 — AWS CLI shared credentials file (persists across sessions):
-aws configure
-# prompts for Access Key ID, Secret Access Key, region, output format
-
-This writes to ~/.aws/credentials and ~/.aws/config, which the SDK reads automatically — nothing to pass in application.properties.
-
-Option 3 — Docker Compose: if you add the user service to docker-compose.yml, pass the keys as environment variables there instead of baking them into the image:
-
-user:
-  build: ./User
-  environment:
-    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
-    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
-
-    and put the actual values in a local .env file (already gitignored per the root .gitignore) — never commit that file.
-
-5. Confirm the app-side config matches
-Already set correctly in the repo after our earlier fix — just update the bucket name to whatever you actually created:
-
-# User/src/main/resources/application.properties
-aws.region=us-east-1
-aws.bucket=hotel-profile-photos-<yourname>
-aws.presigned-url.expiration-minutes=15
-
-6. Test the flow end-to-end
-
-# 1. Ask the backend for a presigned upload URL
-curl -X POST "http://localhost:8002/api/v1/users/1/profile-photo/upload-url?contentType=image/png"
-
-# response: {"data":{"uploadUrl":"https://...amazonaws.com/...","objectKey":"profile-photos/1/<uuid>"}}
-
-# 2. Upload the actual file directly to S3 using that URL (no AWS credentials needed here — the URL itself is the auth)
-curl -X PUT --upload-file photo.png "<uploadUrl from step 1>"
-
-# 3. Tell the backend the upload succeeded, so it saves the key against the user
-curl -X POST "http://localhost:8002/api/v1/users/1/profile-photo?objectKey=<objectKey from step 1>"
-
-7. If you later add a browser frontend
-Presigned PUT requests from a browser (not curl) will hit CORS, since the request originates from your frontend's origin, not S3's. You'd need to add a CORS configuration on the bucket (S3 → your bucket → Permissions → CORS):
-
-[
-  {
-    "AllowedOrigins": ["http://localhost:3000"],
-    "AllowedMethods": ["PUT"],
-    "AllowedHeaders": ["*"]
-  }
-]
-
-Security notes worth remembering
-Never commit ~/.aws/credentials, .env, or raw keys to git — they're already excluded by the repo's .gitignore pattern for .env, but double-check before pushing.
-Rotate access keys periodically (IAM → user → Security credentials → deactivate old key after issuing a new one).
-For anything beyond local dev, prefer IAM roles over long-lived access keys entirely.
+• Authored unit and web-layer tests (JUnit 5, Mockito, MockMvc) covering service and controller
+  logic across the Hotel, Rating, User, and Aggregator services.
 
 
