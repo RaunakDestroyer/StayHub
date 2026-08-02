@@ -20,7 +20,7 @@ public interface UserMapper
 	@Mapping(target = "profilePhotoKey", ignore = true)
 	User toEntity(UserRequestDto dto);
 
-	@Mapping(target = "profileImageUrl", expression = "java(user.getProfilePhotoKey() != null ? \"https://hotel-user-profile-photos.s3.ap-south-1.amazonaws.com/\" + user.getProfilePhotoKey() : null)")
+	@Mapping(target = "profileImageUrl", ignore = true)
 	UserResponseDto toResponseDto(User user);
 
 	@Mapping(target = "id", ignore = true)
