@@ -2,6 +2,7 @@ package com.example.User.Service;
 
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.example.User.Entity.User;
@@ -34,6 +35,28 @@ public class UserServiceImpl implements UserInterface
 			"image/jpg"
 	);
 
+	@Value("${aws.bucket}")
+	private String bucketName;
+
+	@Value("${aws.region}")
+	private String region;
+
+	private String buildProfileImageUrl(String profilePhotoKey)
+	{
+		if (profilePhotoKey == null)
+		{
+			return null;
+		}
+		return String.format("https://%s.s3.%s.amazonaws.com/%s", bucketName, region, profilePhotoKey);
+	}
+
+	private UserResponseDto toResponseDtoWithPhotoUrl(User user)
+	{
+		UserResponseDto dto = mapper.toResponseDto(user);
+		dto.setProfileImageUrl(buildProfileImageUrl(user.getProfilePhotoKey()));
+		return dto;
+	}
+
 	@Override
 	@Transactional
 	public UserResponseDto createUser(UserRequestDto requestDto)
@@ -54,7 +77,7 @@ public class UserServiceImpl implements UserInterface
 		User saved = repository.save(user);
 
 		log.info("User created successfully with id: {}", saved.getId());
-		return mapper.toResponseDto(saved);
+		return toResponseDtoWithPhotoUrl(saved);
 	}
 	@Override
 	@Transactional(readOnly = true)
@@ -67,7 +90,7 @@ public class UserServiceImpl implements UserInterface
                 "User not found with id: " + id
             ));
 
-        return mapper.toResponseDto(user);
+        return toResponseDtoWithPhotoUrl(user);
 	}
 	@Override
 	@Transactional
@@ -83,7 +106,7 @@ public class UserServiceImpl implements UserInterface
         User saved = repository.save(user);
 
         log.info("User updated successfully with id: {}", saved.getId());
-        return mapper.toResponseDto(saved);
+        return toResponseDtoWithPhotoUrl(saved);
 	}
 	@Override
 	@Transactional
@@ -121,15 +144,15 @@ public class UserServiceImpl implements UserInterface
         User saved = repository.save(user);
 
         log.info("Profile photo updated successfully for user id: {}", id);
-        return mapper.toResponseDto(saved);
+        return toResponseDtoWithPhotoUrl(saved);
     }
-	
+
 	@Override
 	@Transactional
     public ProfilePhotoUploadResponse generateProfilePhotoUploadUrl(Long id, String contentType)
 	{
         log.info("Generating presigned upload URL for user id: {}", id);
-        
+
         if (!ALLOWED_CONTENT_TYPES.contains(contentType))
 		{
 			throw new IllegalArgumentException(
@@ -137,10 +160,10 @@ public class UserServiceImpl implements UserInterface
 							". Allowed types: " + ALLOWED_CONTENT_TYPES
 			);
 		}
-        repository.findById(id)                              
+        repository.findById(id)
         .orElseThrow(() -> new ResourceNotFound(
-            "User not found with id: " + id             
-        ));     
+            "User not found with id: " + id
+        ));
 
         String objectKey = PROFILE_PHOTO_PREFIX + id + "/" + UUID.randomUUID();
         String presignedUrl = s3Interface.generateUploadPresignedUrl(objectKey, contentType);
