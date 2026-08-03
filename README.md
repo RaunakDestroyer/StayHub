@@ -1,8 +1,20 @@
-# Hotel Booking Platform
+# StayHub Application
 
 A microservices-based hotel booking platform built with **Java 17** and **Spring Boot**. Seven independently deployable services communicate via **Netflix Eureka** service discovery and **OpenFeign** HTTP clients, with centralized configuration, Redis-backed API composition, and Resilience4j circuit breakers.
 
 Every service registers itself with **Eureka** on startup and pulls its configuration from the **ConfigServer** (backed by a native, classpath config repo — no external git dependency). The **Aggregator** composes data from `Hotel`, `User`, and `Rating` via Feign clients, wraps each call in a **Resilience4j** circuit breaker with a fallback, and caches the composed responses in **Redis**. Requests to the Aggregator's endpoints from Hotel/Rating are cached to reduce duplicate downstream calls.
+
+## Architecture
+
+Client → ApiGateway → Hotel Service   → MySQL
+                    → User Service    → MySQL, AWS S3
+                    → Rating Service  → MySQL
+                    → Aggregator      → Redis (cache)
+                         ↓ (Feign clients)
+                    Hotel + User + Rating
+
+ServiceRegistry (Eureka) ← all services register here
+ConfigServer             ← all services pull config from here
 
 ## Tech stack
 
@@ -33,14 +45,6 @@ Every service registers itself with **Eureka** on startup and pulls its configur
 | `User` | User + address CRUD, S3 profile photos | 8002 | `/api/v1/users`, `/api/v1/users/{userId}/address` |
 | `Rating` | Ratings/reviews CRUD | 8003 | `/api/ratings` |
 | `Aggregator` | Composes Hotel + User + Rating data, cached | 8004 | `/api/v1/aggregate/**` |
-
-## Prerequisites
-
-- Java 17 (JDK)
-- Maven (or use the bundled `./mvnw` wrapper in each service)
-- MySQL 8 and Redis (or Docker, to run them as containers)
-- Docker + Docker Compose, if using the one-command setup
-- AWS credentials in the environment (only needed for the User service's S3 profile-photo upload feature; everything else works without it)
 
 ## Sample requests
 
